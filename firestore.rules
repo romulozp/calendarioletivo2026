@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() { return request.auth != null; }
+    function me() { return get(/databases/$(database)/documents/allowedUsers/$(request.auth.token.email)); }
+    function isAdmin() { return isSignedIn() && me().data.role == 'ADMIN' && me().data.active == true; }
+    function isEditor(calendarId) {
+      return isSignedIn() && (
+        isAdmin() ||
+        (me().data.role == 'EDITOR' && me().data.active == true && request.auth.token.email in get(/databases/$(database)/documents/calendars/$(calendarId)).data.editorEmails)
+      );
+    }
+    function canReadCalendar(calendarId) {
+      return isAdmin() ||
+        (me().data.role == 'VIEWER' && get(/databases/$(database)/documents/calendars/$(calendarId)).data.visibility == 'public' && get(/databases/$(database)/documents/calendars/$(calendarId)).data.publicRead == true) ||
+        (me().data.role == 'EDITOR' && (
+          get(/databases/$(database)/documents/calendars/$(calendarId)).data.visibility == 'public' ||
+          request.auth.token.email in get(/databases/$(database)/documents/calendars/$(calendarId)).data.editorEmails
+        ));
+    }
+
+    match /allowedUsers/{email} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    match /calendars/{calendarId} {
+      allow read: if isSignedIn() && canReadCalendar(calendarId);
+      allow create, update, delete: if isAdmin();
+
+      match /categories/{docId} {
+        allow read: if isSignedIn() && canReadCalendar(calendarId);
+        allow write: if isEditor(calendarId);
+      }
+
+      match /kinds/{docId} {
+        allow read: if isSignedIn() && canReadCalendar(calendarId);
+        allow write: if isEditor(calendarId);
+      }
+
+      match /items/{docId} {
+        allow read: if isSignedIn() && canReadCalendar(calendarId);
+        allow write: if isEditor(calendarId);
+      }
+    }
+  }
+}
